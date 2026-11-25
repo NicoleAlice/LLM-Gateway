@@ -10,8 +10,13 @@ from dataclasses import dataclass
 import pytest
 from sqlalchemy import text
 
-from llm_gateway.auth.pg import PgTenantRepository
-from llm_gateway.auth.repository import InMemoryTenantRepository, TenantRepository
+from llm_gateway.auth.pg import PgKeyRepository, PgTenantRepository
+from llm_gateway.auth.repository import (
+    InMemoryKeyRepository,
+    InMemoryTenantRepository,
+    KeyRepository,
+    TenantRepository,
+)
 from llm_gateway.db.engine import make_engine
 from llm_gateway.routing.pg import PgRoutingRuleRepository
 from llm_gateway.routing.repository import InMemoryRoutingRuleRepository, RoutingRuleRepository
@@ -23,18 +28,29 @@ class Repos:
     backend: str
     tenants: TenantRepository
     routing: RoutingRuleRepository
+    keys: KeyRepository
 
 
 @pytest.fixture(params=["memory", "postgres"])
 async def repos(request: pytest.FixtureRequest) -> AsyncIterator[Repos]:
     if request.param == "memory":
-        yield Repos("memory", InMemoryTenantRepository(), InMemoryRoutingRuleRepository())
+        yield Repos(
+            "memory",
+            InMemoryTenantRepository(),
+            InMemoryRoutingRuleRepository(),
+            InMemoryKeyRepository(),
+        )
         return
     url: str = request.getfixturevalue("pg_url")  # skips without a test database
     engine = make_engine(url, null_pool=True)
     try:
         async with engine.begin() as conn:
             await conn.execute(text(f"TRUNCATE {TABLES}"))
-        yield Repos("postgres", PgTenantRepository(engine), PgRoutingRuleRepository(engine))
+        yield Repos(
+            "postgres",
+            PgTenantRepository(engine),
+            PgRoutingRuleRepository(engine),
+            PgKeyRepository(engine),
+        )
     finally:
         await engine.dispose()

@@ -16,6 +16,12 @@ class DuplicateKeyPrefixError(Exception):
     """Another key already uses this prefix. Callers regenerate the key and retry."""
 
 
+def require_aware(now: datetime) -> None:
+    """A naive ``now`` can't be stored as a definite instant: refuse it on every store."""
+    if now.utcoffset() is None:
+        raise ValueError("revoke time must be timezone-aware")
+
+
 class RevokeOutcome(StrEnum):
     REVOKED = "revoked"
     ALREADY_REVOKED = "already_revoked"  # the first revoked_at is kept
@@ -75,11 +81,13 @@ class InMemoryKeyRepository:
         self._prefix_by_id: dict[str, str] = {}
 
     async def add(self, key: ApiKey) -> None:
-        if key.prefix in self._by_prefix:
-            raise DuplicateKeyPrefixError(key.prefix)
+        # The id first, as PostgreSQL does (its primary key is checked before the prefix):
+        # re-adding the same key is a bug, not a prefix collision to retry.
         if key.id in self._prefix_by_id:
             # Would leave the older key active but unreachable by revoke(id).
             raise ValueError(f"duplicate key id {key.id}")
+        if key.prefix in self._by_prefix:
+            raise DuplicateKeyPrefixError(key.prefix)
         self._by_prefix[key.prefix] = key
         self._prefix_by_id[key.id] = key.prefix
 
@@ -96,6 +104,7 @@ class InMemoryKeyRepository:
     ) -> tuple[RevokeOutcome, ApiKey | None]:
         # Atomic in memory: no await between the check and the write, so no other
         # coroutine can run in between.
+        require_aware(now)
         prefix = self._prefix_by_id.get(key_id)
         key = self._by_prefix.get(prefix) if prefix is not None else None
         if key is None or key.tenant_id != tenant_id:

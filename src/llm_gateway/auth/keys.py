@@ -43,6 +43,16 @@ class ApiKey:
     created_at: datetime
     revoked_at: datetime | None = None
 
+    def __post_init__(self) -> None:
+        # PostgreSQL text can't hold NUL, and a naive time would be stored shifted by the
+        # server's offset: both are refused here, the same for every store.
+        for name in ("id", "tenant_id", "prefix", "secret_hash"):
+            if "\x00" in getattr(self, name):
+                raise ValueError(f"ApiKey.{name} must not contain NUL")
+        for stamp in (self.created_at, self.revoked_at):
+            if stamp is not None and stamp.utcoffset() is None:
+                raise ValueError("ApiKey timestamps must be timezone-aware")
+
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None

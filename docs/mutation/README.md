@@ -44,7 +44,8 @@ pattern fails loudly instead of reporting a false "killed".
 | `task_b3.py` | wiring: client built only with a key, closed on shutdown, catalog, prices, default model, quiet SDK logs (Phase 1b-B) | 32 | 32 | 0 |
 | `task_c1.py` | PostgreSQL schema and migration, database URL setting, test-database guard (Phase 1b-C) | 19 | 19 | 0 |
 | `task_c2.py` | tenant and routing-rule repositories on PostgreSQL: upsert, per-tenant reads, errors without driver context (Phase 1b-C) | 11 | 11 | 0 |
-| **Total** | | **387** | **386** | **1** |
+| `task_c3.py` | API keys on PostgreSQL: atomic revoke with an ordered lock, duplicate id vs prefix, tenant isolation, NUL and naive-time guards (Phase 1b-C) | 25 | 25 | 0 |
+| **Total** | | **412** | **411** | **1** |
 
 Some mutants moved when their target moved: `task8.py` had 26 (its aggregation mutants
 S01-S08 now live, retargeted, in `task_a2.py`), and `task4.py` had 43 (its last-admin

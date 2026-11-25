@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -144,12 +144,15 @@ def test_rows_are_stored_and_shown_in_utc(settings: Settings) -> None:
 
 
 def test_naive_clock_is_refused_before_writing_anything(settings: Settings) -> None:
+    now = [datetime(2026, 11, 17, 12, 0, tzinfo=UTC)]  # aware while keys are issued
     client = TestClient(
-        create_app(settings, clock=lambda: datetime(2026, 11, 17, 12, 0)),
+        create_app(settings, clock=lambda: now[0]),
         raise_server_exceptions=False,
     )
     tenant, admin = bootstrap(client)
-    r = client.post("/v1/chat", headers=auth(create_key(client, admin, "developer")), json=HI)
+    developer = create_key(client, admin, "developer")
+    now[0] = now[0].replace(tzinfo=None)  # keys refuse naive times too; this tests chat
+    r = client.post("/v1/chat", headers=auth(developer), json=HI)
     assert r.status_code == 500 and r.json()["error"]["code"] == "internal_error"
     assert audit_rows(client, tenant) == []
     # The tenant's read endpoints keep working.
