@@ -47,7 +47,8 @@ pattern fails loudly instead of reporting a false "killed".
 | `task_c3.py` | API keys on PostgreSQL: atomic revoke with an ordered lock, duplicate id vs prefix, tenant isolation, NUL and naive-time guards (Phase 1b-C) | 25 | 25 | 0 |
 | `task_c4.py` | audit repository on PostgreSQL: half-open window, keyset cursor, order independent of the plan, exact Decimal sums, NUL refused (Phase 1b-C) | 20 | 20 | 0 |
 | `task_c5.py` | PostgreSQL wired into the app: owned vs injected engine, 503 storage_unavailable with type and SQLSTATE only, routing deadline (also when the store swallows or converts it), NUL tenant names (Phase 1b-C, incl. review fixes) | 25 | 25 | 0 |
-| **Total** | | **457** | **456** | **1** |
+| `task_c6.py` | audit write survives native cancellation: own task with its own deadline, both shields, pending_writes, bounded shutdown drain that catches late writes, every lost or abandoned write logged once (Phase 1b-C, incl. review fixes) | 20 | 20 | 0 |
+| **Total** | | **477** | **476** | **1** |
 
 Some mutants moved when their target moved: `task8.py` had 26 (its aggregation mutants
 S01-S08 now live, retargeted, in `task_a2.py`), and `task4.py` had 43 (its last-admin

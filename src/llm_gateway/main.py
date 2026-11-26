@@ -74,11 +74,16 @@ def create_app(
             yield
         finally:
             try:
-                if owned is not None:
-                    await owned.close()
+                # First, while storage is still open: audit writes of requests that were
+                # cancelled natively are still running (see chat._write_audit).
+                await chat.drain_audit_writes(state)
             finally:
-                if owned_engine is not None:
-                    await owned_engine.dispose()
+                try:
+                    if owned is not None:
+                        await owned.close()
+                finally:
+                    if owned_engine is not None:
+                        await owned_engine.dispose()
 
     app = FastAPI(title="LLM Gateway", version=__version__, lifespan=lifespan)
     state = AppState(settings=settings, clock=clock if clock is not None else _utc_now)

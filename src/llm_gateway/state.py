@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -56,6 +57,10 @@ class AppState:
     prices: PriceTable = field(default_factory=_default_prices)
     providers: dict[str, Provider] = field(default_factory=_default_providers)
     audit: AuditRepository = field(default_factory=InMemoryAuditRepository)
+    # Audit writes still running, each in its own task: a request cancelled natively
+    # (uvicorn's shutdown timeout) leaves its write running here, and the lifespan waits
+    # for them before closing storage.
+    pending_writes: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 def get_state(request: Request) -> AppState:

@@ -13,6 +13,7 @@ original error still reaches the client.
 import asyncio
 import logging
 import uuid
+import weakref
 from dataclasses import dataclass, field
 from datetime import UTC, date
 from decimal import Decimal
@@ -41,6 +42,7 @@ AUDIT_WRITE_TIMEOUT_S = 5.0  # a hung audit store must not hold a cancelled requ
 # A hung routing store must not hold a request (and its connection) until the client
 # gives up. It also bounds how late a row can land behind an audit export: see the README.
 ROUTING_LOOKUP_TIMEOUT_S = 5.0
+DRAIN_UNWIND_S = 1.0  # at shutdown, how long an abandoned write gets to unwind
 
 
 class ChatResult(BaseModel):
@@ -120,19 +122,95 @@ async def chat(
             raise ApiError(500, "audit_unavailable", "the request could not be recorded")
 
 
-async def _write_audit(state: AppState, record: AuditRecord) -> bool:
-    """Write the row, shielded from cancellation and bounded in time. Never raises."""
+class _AuditWriteTimedOut(Exception):
+    """The write's own deadline fired (not a TimeoutError the store raised itself)."""
+
+
+async def _bounded_add(state: AppState, record: AuditRecord) -> None:
+    # The deadline lives in the write task itself, so it holds even after the caller
+    # stopped waiting (native cancel), and the task's own outcome is the only verdict:
+    # a write that finished is "written", however close to the deadline.
+    timeout = asyncio.timeout(AUDIT_WRITE_TIMEOUT_S)
     try:
-        with anyio.move_on_after(AUDIT_WRITE_TIMEOUT_S, shield=True) as scope:
+        async with timeout:
             await state.audit.add(record)
-    except Exception as exc:
+    except TimeoutError:
+        if timeout.expired():
+            raise _AuditWriteTimedOut from None
+        raise
+
+
+async def _write_audit(state: AppState, record: AuditRecord) -> bool:
+    """Write the row; returns whether it was stored. Raises only ``CancelledError``.
+
+    The write runs in its own task, bounded by ``AUDIT_WRITE_TIMEOUT_S`` and held in
+    ``state.pending_writes``:
+    - anyio cancellation (a cancelled task group) is held off by the shielded scope, so
+      the row is stored before the request unwinds;
+    - a native ``task.cancel()`` (uvicorn's graceful-shutdown timeout) goes through any
+      anyio shield, but only interrupts *our* wait: ``asyncio.shield`` keeps the write
+      task running (still bounded), and the lifespan waits for it before closing storage.
+    A write that times out is cancelled inside its task, so the caller is told "not
+    recorded" only once the write has stopped."""
+    # Named after the row, so a write abandoned at shutdown can still be reconciled.
+    write = asyncio.create_task(_bounded_add(state, record), name=_reconcile(record))
+    state.pending_writes.add(write)
+    # Registered before asyncio.shield's own callback: an outcome is logged before this
+    # function resumes, and also when nobody awaits the task any more.
+    write.add_done_callback(lambda task: _write_done(state, task, record))
+    try:
+        with anyio.CancelScope(shield=True):  # no deadline here: the write has its own
+            await asyncio.shield(write)
+    except asyncio.CancelledError:
+        raise  # native cancel: the write goes on in its task (see the docstring)
+    except Exception:
+        return False  # logged by _write_done
+    return True
+
+
+# Writes the shutdown drain cancelled: it logs them itself, with its own wording.
+_abandoned: "weakref.WeakSet[asyncio.Task[None]]" = weakref.WeakSet()
+
+
+async def drain_audit_writes(state: AppState) -> None:
+    """At shutdown, before storage closes: wait for the writes still running, including
+    ones that start while it waits (requests still unwinding). Each write ends itself
+    within ``AUDIT_WRITE_TIMEOUT_S``, so the wait is that plus ``DRAIN_UNWIND_S`` in all;
+    a write still running then ignored its own deadline, and is cancelled and logged with
+    its reconciliation line."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + AUDIT_WRITE_TIMEOUT_S + DRAIN_UNWIND_S
+    while state.pending_writes and (remaining := deadline - loop.time()) > 0:
+        await asyncio.wait(set(state.pending_writes), timeout=remaining)
+    unfinished = set(state.pending_writes)
+    for task in unfinished:
+        _abandoned.add(task)
+        logger.error(
+            "audit write unfinished at shutdown, cancelled; the row may or may not be "
+            "stored, check its id before adding it: %s",
+            task.get_name(),
+        )
+        task.cancel()
+    if unfinished:
+        # Let them unwind before storage closes; bounded, a write may ignore its cancel.
+        await asyncio.wait(unfinished, timeout=DRAIN_UNWIND_S)
+
+
+def _write_done(state: AppState, task: "asyncio.Task[None]", record: AuditRecord) -> None:
+    state.pending_writes.discard(task)
+    if task in _abandoned:
+        return  # the drain logged it, whatever the task did with the cancel
+    if task.cancelled():  # e.g. the event loop's teardown cancelled it
+        logger.error(
+            "audit write cancelled; the row may or may not be stored: %s", _reconcile(record)
+        )
+        return
+    exc = task.exception()
+    if isinstance(exc, _AuditWriteTimedOut):
+        logger.error("audit write timed out: %s", _reconcile(record))
+    elif exc is not None:
         # No traceback: it would chain the driver error, whose text carries row values.
         logger.error("audit write failed (%s): %s", describe_error(exc), _reconcile(record))
-        return False
-    if scope.cancelled_caught:
-        logger.error("audit write timed out: %s", _reconcile(record))
-        return False
-    return True
 
 
 def _reconcile(record: AuditRecord) -> str:
