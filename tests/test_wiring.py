@@ -1,5 +1,5 @@
-"""How ``create_app`` wires the Anthropic provider: only with a key, closed on shutdown,
-quiet in the logs. No test here touches the network."""
+"""How ``create_app`` wires the Anthropic provider (only with a key, closed on shutdown,
+quiet in the logs) and the storage backend. No test here touches the network."""
 
 import logging
 from datetime import UTC, date, datetime
@@ -8,10 +8,16 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from llm_gateway.audit.pg import PgAuditRepository
+from llm_gateway.audit.records import InMemoryAuditRepository
+from llm_gateway.auth.pg import PgKeyRepository, PgTenantRepository
+from llm_gateway.auth.repository import InMemoryKeyRepository, InMemoryTenantRepository
 from llm_gateway.billing.pricing import NoPriceError
 from llm_gateway.config import Settings
 from llm_gateway.main import create_app
 from llm_gateway.providers.anthropic import AnthropicProvider
+from llm_gateway.routing.pg import PgRoutingRuleRepository
+from llm_gateway.routing.repository import InMemoryRoutingRuleRepository
 from llm_gateway.state import AppState
 from tests.anthropic_mock import answering, client_for, message
 from tests.conftest import MutableClock
@@ -204,3 +210,41 @@ async def test_the_built_client_is_closed_even_if_the_app_dies(clock: MutableClo
         async with app.router.lifespan_context(app):
             raise RuntimeError("server died")
     assert provider._client.is_closed()
+
+
+def test_without_a_url_the_repositories_are_in_memory(client: TestClient) -> None:
+    state = gateway(client)
+    assert isinstance(state.tenants, InMemoryTenantRepository)
+    assert isinstance(state.keys, InMemoryKeyRepository)
+    assert isinstance(state.routing, InMemoryRoutingRuleRepository)
+    assert isinstance(state.audit, InMemoryAuditRepository)
+
+
+def test_with_a_url_every_repository_is_on_postgres(clock: MutableClock) -> None:
+    # Nothing connects until a request needs the database, so no server is needed here.
+    url = "postgresql+asyncpg://u:p@127.0.0.1:1/x_test"
+    settings = Settings(_env_file=None, admin_token="test-admin-token", database_url=url)  # type: ignore[arg-type]
+    state = create_app(settings, clock).state.gateway
+    assert isinstance(state.tenants, PgTenantRepository)
+    assert isinstance(state.keys, PgKeyRepository)
+    assert isinstance(state.routing, PgRoutingRuleRepository)
+    assert isinstance(state.audit, PgAuditRepository)
+
+
+async def test_the_owned_engine_is_disposed_even_if_closing_the_client_fails(
+    clock: MutableClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "postgresql+asyncpg://u:p@127.0.0.1:1/x_test"  # never connected to
+    app = create_app(with_key(database_url=url), clock=clock)
+    engine = app.state.gateway.audit._engine
+    pool = engine.sync_engine.pool
+
+    async def broken_close() -> None:
+        raise RuntimeError("close failed")
+
+    provider = app.state.gateway.providers["anthropic"]
+    monkeypatch.setattr(provider._client, "close", broken_close)
+    with pytest.raises(RuntimeError, match="close failed"):
+        async with app.router.lifespan_context(app):
+            pass
+    assert engine.sync_engine.pool is not pool  # dispose() replaced the pool

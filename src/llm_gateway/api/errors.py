@@ -12,12 +12,28 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger("llm_gateway")
 
 _HTTP_CODES = {404: "not_found", 405: "method_not_allowed", 413: "payload_too_large"}
 TOO_LARGE_MESSAGE = "request body too large"
+
+# What a storage backend raises when the database is down or misbehaving. asyncpg's
+# connection errors (refused, reset, timed out) are OSErrors and reach us unwrapped.
+STORAGE_ERRORS: tuple[type[Exception], ...] = (SQLAlchemyError, OSError)
+
+
+def describe_error(exc: BaseException) -> str:
+    """The exception's type name, plus the PostgreSQL SQLSTATE when the driver gave one.
+
+    Safe to log: never the exception's text, SQL or parameters. A driver message can carry
+    row values (``DETAIL: Key (id)=(...)``) or the server address, and a traceback chains
+    the driver error back in even where ``hide_parameters`` hid the SQLAlchemy one."""
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    name = type(exc).__name__
+    return f"{name} (SQLSTATE {sqlstate})" if isinstance(sqlstate, str) else name
 
 
 def _phrase(status_code: int) -> str:
@@ -79,6 +95,13 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = _HTTP_CODES.get(exc.status_code, "http_error")
         return error_response(exc.status_code, code, _phrase(exc.status_code), exc.headers)
+
+    async def _storage_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("storage unavailable: %s", describe_error(exc))
+        return error_response(503, "storage_unavailable", "storage is unavailable")
+
+    for error_type in STORAGE_ERRORS:
+        app.add_exception_handler(error_type, _storage_error)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:

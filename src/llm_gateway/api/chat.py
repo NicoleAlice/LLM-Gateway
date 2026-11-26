@@ -24,13 +24,13 @@ import anyio.lowlevel
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from llm_gateway.api.errors import ApiError
+from llm_gateway.api.errors import STORAGE_ERRORS, ApiError, describe_error
 from llm_gateway.audit.records import AuditRecord, AuditStatus
 from llm_gateway.auth.deps import Principal, require_role
 from llm_gateway.auth.keys import Role
 from llm_gateway.billing.pricing import MICRO_USD, NoPriceError, cost
 from llm_gateway.providers.base import ChatRequest, ChatResponse, ProviderRejectedRequest, Usage
-from llm_gateway.routing.rules import UnknownModelError, resolve_model
+from llm_gateway.routing.rules import RoutingRule, UnknownModelError, resolve_model
 from llm_gateway.state import AppState, get_state
 
 logger = logging.getLogger("llm_gateway.chat")
@@ -38,6 +38,9 @@ router = APIRouter(prefix="/v1", tags=["chat"])
 
 ZERO_COST = Decimal(0).quantize(MICRO_USD)
 AUDIT_WRITE_TIMEOUT_S = 5.0  # a hung audit store must not hold a cancelled request forever
+# A hung routing store must not hold a request (and its connection) until the client
+# gives up. It also bounds how late a row can land behind an audit export: see the README.
+ROUTING_LOOKUP_TIMEOUT_S = 5.0
 
 
 class ChatResult(BaseModel):
@@ -69,6 +72,8 @@ def _error_code(exc: BaseException) -> str:
         return exc.code
     if isinstance(exc, asyncio.CancelledError):
         return "cancelled"
+    if isinstance(exc, STORAGE_ERRORS):
+        return "storage_unavailable"  # the same code the client gets (see errors.py)
     return "internal_error"
 
 
@@ -120,8 +125,9 @@ async def _write_audit(state: AppState, record: AuditRecord) -> bool:
     try:
         with anyio.move_on_after(AUDIT_WRITE_TIMEOUT_S, shield=True) as scope:
             await state.audit.add(record)
-    except Exception:
-        logger.exception("audit write failed: %s", _reconcile(record))
+    except Exception as exc:
+        # No traceback: it would chain the driver error, whose text carries row values.
+        logger.error("audit write failed (%s): %s", describe_error(exc), _reconcile(record))
         return False
     if scope.cancelled_caught:
         logger.error("audit write timed out: %s", _reconcile(record))
@@ -141,7 +147,24 @@ def _reconcile(record: AuditRecord) -> str:
 async def _answer(
     body: ChatRequest, state: AppState, caller: Principal, today: date, outcome: _Outcome
 ) -> ChatResult:
-    rule = await state.routing.get(caller.tenant_id)
+    rule: RoutingRule | None = None
+    lookup_error: Exception | None = None
+    with anyio.move_on_after(ROUTING_LOOKUP_TIMEOUT_S) as lookup:
+        try:
+            rule = await state.routing.get(caller.tenant_id)
+        except Exception as exc:
+            lookup_error = exc
+    # As for the provider below: an outer cancellation the store turned into an error
+    # must not hide behind it.
+    await anyio.lowlevel.checkpoint_if_cancelled()
+    if lookup.cancel_called:
+        # Our deadline fired: whatever the store then did (returned a rule anyway, or turned
+        # the cancellation into an error), its answer is not trusted. A TimeoutError the
+        # store raised on its own is a storage error instead (503 storage_unavailable).
+        logger.warning("routing lookup timed out after %g s", ROUTING_LOOKUP_TIMEOUT_S)
+        raise ApiError(503, "routing_unavailable", "the routing rules could not be read in time")
+    if lookup_error is not None:
+        raise lookup_error
     try:
         provider_name, model = resolve_model(
             rule, body.model, state.settings.default_model, state.catalog

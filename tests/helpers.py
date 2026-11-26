@@ -40,7 +40,10 @@ class RaisingProvider:
 
 
 def audit_rows(client: TestClient, tenant_id: str) -> list[AuditRecord]:
-    """Every audit row of a tenant. Sync tests only, and only with in-memory repos."""
+    """Every audit row of a tenant. Sync tests only.
+
+    Inside ``with TestClient(...)`` it runs on the app's own event loop (a PostgreSQL
+    repository's pooled connections belong to that loop); otherwise on a fresh one."""
     repo = client.app.state.gateway.audit  # type: ignore[attr-defined]
     start = datetime(2000, 1, 1, tzinfo=UTC)
     end = datetime(2100, 1, 1, tzinfo=UTC)
@@ -48,11 +51,18 @@ def audit_rows(client: TestClient, tenant_id: str) -> list[AuditRecord]:
     async def every_page() -> list[AuditRecord]:
         rows: list[AuditRecord] = []
         after = None
-        while page := await repo.list_page(tenant_id, start, end, limit=500, after=after):
+        for _ in range(100):  # bounded: a broken cursor must fail, not hang the run
+            page = await repo.list_page(tenant_id, start, end, limit=500, after=after)
+            if not page:
+                return rows
             rows += page
             after = position_of(page[-1])
-        return rows
+        raise AssertionError("audit pages never ended: the cursor does not advance")
 
+    portal = getattr(client, "portal", None)
+    if portal is not None:
+        result: list[AuditRecord] = portal.call(every_page)
+        return result
     return asyncio.run(every_page())
 
 

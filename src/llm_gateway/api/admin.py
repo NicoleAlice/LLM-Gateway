@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from llm_gateway.api.errors import ApiError
 from llm_gateway.auth.deps import Principal, require_admin_token, require_role
@@ -21,9 +21,17 @@ State = Annotated[AppState, Depends(get_state)]
 Admin = Annotated[Principal, Depends(require_role(Role.ADMIN))]
 
 
+def _no_nul(name: str) -> str:
+    # PostgreSQL text can't hold NUL. Refused here, before the admin key is written, so
+    # the insert can't fail after it with a 503 that a retry would never fix.
+    if "\x00" in name:
+        raise ValueError("name must not contain NUL")
+    return name
+
+
 class TenantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=100)
+    name: Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_no_nul)]
 
 
 class TenantCreated(BaseModel):

@@ -5,13 +5,15 @@ from datetime import UTC, datetime
 
 import anthropic
 from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from llm_gateway import __version__
 from llm_gateway.api import admin, chat, usage
 from llm_gateway.api.errors import register_error_handlers
 from llm_gateway.api.limits import BodySizeLimit
 from llm_gateway.config import Settings
-from llm_gateway.state import DEFAULT_CLAUDE_MODEL, AppState, Clock, add_anthropic
+from llm_gateway.db.engine import make_engine
+from llm_gateway.state import DEFAULT_CLAUDE_MODEL, AppState, Clock, add_anthropic, use_postgres
 
 ANTHROPIC_MAX_RETRIES = 2
 # Explicit, so an ANTHROPIC_BASE_URL left in the shell (proxies, other tools) can't send
@@ -31,6 +33,7 @@ def create_app(
     settings: Settings | None = None,
     clock: Clock | None = None,
     anthropic_client: anthropic.AsyncAnthropic | None = None,
+    engine: AsyncEngine | None = None,
 ) -> FastAPI:
     """Build the app. Run with ``uvicorn --factory llm_gateway.main:create_app``.
 
@@ -39,8 +42,12 @@ def create_app(
     caller owns and closes it). With Claude enabled and no explicit
     ``LLMGW_DEFAULT_MODEL``, the default model is ``claude-opus-5-5``.
 
-    The client is built here and closed when the lifespan ends, so run each app through
-    one lifespan only (a second start would find the client closed).
+    Storage is PostgreSQL when ``LLMGW_DATABASE_URL`` is set (the app then builds the
+    engine and disposes it on shutdown) or when an engine is injected (tests; it wins
+    over the URL, and the caller owns and disposes it). Otherwise it is in memory.
+
+    The client and the engine are built here and closed when the lifespan ends, so run
+    each app through one lifespan only (a second start would find the client closed).
     """
     settings = settings if settings is not None else Settings()
     for name in _QUIET_LOGGERS:
@@ -55,6 +62,9 @@ def create_app(
             # Same bound as the route's deadline, so no socket outlives a cut-off call.
             timeout=settings.provider_timeout_s,
         )
+    owned_engine: AsyncEngine | None = None
+    if engine is None and settings.database_url is not None:
+        owned_engine = engine = make_engine(settings.database_url.get_secret_value())
     if anthropic_client is not None and "default_model" not in settings.model_fields_set:
         settings = settings.model_copy(update={"default_model": DEFAULT_CLAUDE_MODEL})
 
@@ -63,13 +73,19 @@ def create_app(
         try:
             yield
         finally:
-            if owned is not None:
-                await owned.close()
+            try:
+                if owned is not None:
+                    await owned.close()
+            finally:
+                if owned_engine is not None:
+                    await owned_engine.dispose()
 
     app = FastAPI(title="LLM Gateway", version=__version__, lifespan=lifespan)
     state = AppState(settings=settings, clock=clock if clock is not None else _utc_now)
     if anthropic_client is not None:
         add_anthropic(state, anthropic_client)
+    if engine is not None:
+        use_postgres(state, engine)
     app.state.gateway = state
 
     register_error_handlers(app)

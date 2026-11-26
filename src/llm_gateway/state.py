@@ -6,8 +6,11 @@ from typing import cast
 
 import anthropic
 from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from llm_gateway.audit.pg import PgAuditRepository
 from llm_gateway.audit.records import AuditRepository, InMemoryAuditRepository
+from llm_gateway.auth.pg import PgKeyRepository, PgTenantRepository
 from llm_gateway.auth.repository import (
     InMemoryKeyRepository,
     InMemoryTenantRepository,
@@ -19,6 +22,7 @@ from llm_gateway.config import Settings
 from llm_gateway.providers.anthropic import AnthropicProvider
 from llm_gateway.providers.base import Provider
 from llm_gateway.providers.fake import FakeProvider
+from llm_gateway.routing.pg import PgRoutingRuleRepository
 from llm_gateway.routing.repository import InMemoryRoutingRuleRepository, RoutingRuleRepository
 
 
@@ -76,3 +80,11 @@ def add_anthropic(state: AppState, client: anthropic.AsyncAnthropic) -> None:
     for price in ANTHROPIC_PRICES:
         state.catalog[price.model] = "anthropic"
         state.prices.add(price)
+
+
+def use_postgres(state: AppState, engine: AsyncEngine) -> None:
+    """Store tenants, keys, routing rules and audit rows in PostgreSQL through ``engine``."""
+    state.tenants = PgTenantRepository(engine)
+    state.keys = PgKeyRepository(engine)
+    state.routing = PgRoutingRuleRepository(engine)
+    state.audit = PgAuditRepository(engine)
