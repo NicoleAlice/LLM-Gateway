@@ -26,7 +26,7 @@ MUTANTS = [
     ('K02 ceiling above 600 s', CFG, 'provider_timeout_s: float = Field(120, ge=1, le=600)', 'provider_timeout_s: float = Field(120, ge=1, le=6000)'),
     ('K03 default not 120 s', CFG, 'provider_timeout_s: float = Field(120, ge=1, le=600)', 'provider_timeout_s: float = Field(60, ge=1, le=600)'),
     ('K04 no ceiling', CFG, 'provider_timeout_s: float = Field(120, ge=1, le=600)', 'provider_timeout_s: float = Field(120, ge=1)'),
-    ('T11 hidden outer cancel lost', CHAT, '    await anyio.lowlevel.checkpoint_if_cancelled()\n', '\n'),
+    ('T11 hidden outer cancel lost', CHAT, '    # ordinary error must not hide it: re-raise it here, so it is audited as "cancelled".\n    await anyio.lowlevel.checkpoint_if_cancelled()\n', '    # ordinary error must not hide it: re-raise it here, so it is audited as "cancelled".\n'),
     ('T12 deadline 4 s longer', CHAT, 'anyio.move_on_after(timeout_s)', 'anyio.move_on_after(timeout_s + 4)'),
     ('T13 deadline doubled', CHAT, 'anyio.move_on_after(timeout_s)', 'anyio.move_on_after(timeout_s * 2)'),
     ('T14 deadline floored at 1 s', CHAT, 'anyio.move_on_after(timeout_s)', 'anyio.move_on_after(max(timeout_s, 1))'),

@@ -39,7 +39,7 @@ MUTANTS = [
     ('W15 key client overrides the injected one', MAIN, '    if anthropic_client is None and settings.anthropic_api_key is not None:\n', '    if settings.anthropic_api_key is not None:\n'),
     ('W16 opus default only with a key', MAIN, 'if anthropic_client is not None and "default_model" not in settings.model_fields_set:', 'if settings.anthropic_api_key is not None and "default_model" not in settings.model_fields_set:'),
     ('W17 ambient base URL honoured', MAIN, '            base_url=ANTHROPIC_BASE_URL,\n', ''),
-    ('W18 close only on a clean exit', MAIN, '        try:\n            yield\n        finally:\n            if owned is not None:\n                await owned.close()\n', '        yield\n        if owned is not None:\n            await owned.close()\n'),
+    ('W18 close only on a clean exit', MAIN, '        try:\n            yield\n        finally:\n', '        yield\n        if True:\n'),
     ('S12 haiku added', STATE, '    Price("claude-sonnet-5-5", date(2026, 11, 3), Decimal("2"), Decimal("10")),\n', '    Price("claude-sonnet-5-5", date(2026, 11, 3), Decimal("2"), Decimal("10")),\n    Price("claude-haiku-5-5", date(2026, 11, 3), Decimal("0.10"), Decimal("0.50")),\n'),
     ('S13 fake-echo dropped with Claude', STATE, '        state.prices.add(price)\n', '        state.prices.add(price)\n    state.catalog.pop("fake-echo", None)\n'),
     ('K05 blank key enables Claude', CFG, '        return key if key is not None and key.get_secret_value() else None\n', '        return key\n'),

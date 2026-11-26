@@ -51,7 +51,7 @@
   - `tests.pg`: `TEST_DATABASE_URL: str | None` and `reset_schema(url: str) -> None`, which drops `public`, recreates it and runs `alembic upgrade head`.
   - The fixture `pg_engine -> AsyncEngine` in `conftest.py`. It is function-scoped, uses `null_pool=True` (no connection may cross event loops), and truncates every table before the test.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `tests/test_config.py`:
     - The URL is read from `LLMGW_DATABASE_URL`.
     - Parametrized `"", "  "` give `None`.
@@ -64,19 +64,19 @@
     - `test_the_audit_index_exists` (via `pg_indexes`).
     - `test_reset_refuses_a_non_test_database` (`reset_schema("…/llmgw")` raises `ValueError` before connecting).
     - `test_required_postgres_without_a_url_fails`: runs `pytest` in a subprocess with `LLMGW_REQUIRE_POSTGRES=1` and no URL, and expects a non-zero exit code.
-- [ ] **Step 2: Run them and confirm they fail.** Run `.venv/Scripts/python -m pytest tests/test_config.py tests/db -q`.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run them and confirm they fail.** Run `.venv/Scripts/python -m pytest tests/test_config.py tests/db -q`.
+- [x] **Step 3: Implement.**
   - `env.py` uses Alembic's async template. It takes the URL from `config.attributes["url"]` (tests) or from `LLMGW_DATABASE_URL`.
   - `alembic.ini` contains no URL.
   - The missing-URL rule is enforced in `tests/pg.py` at import time: `pytest.fail` is not allowed there, so raise `RuntimeError("LLMGW_REQUIRE_POSTGRES=1 but LLMGW_TEST_DATABASE_URL is not set")`.
-- [ ] **Step 4: CI.** Add a `postgres:17` service with a health check, and set the env vars `LLMGW_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/llmgw_test` and `LLMGW_REQUIRE_POSTGRES=1`.
-- [ ] **Step 5: Run the full suite and the mutation script `task_c1.py`.** Mutations to include:
+- [x] **Step 4: CI.** Add a `postgres:17` service with a health check, and set the env vars `LLMGW_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/llmgw_test` and `LLMGW_REQUIRE_POSTGRES=1`.
+- [x] **Step 5: Run the full suite and the mutation script `task_c1.py`.** Mutations to include:
   - drop the `COLLATE "C"`;
   - unscale `NUMERIC` to `NUMERIC(20,6)`;
   - remove the `_test` guard;
   - remove the `REQUIRE` check;
   - accept `postgresql://`.
-- [ ] **Step 6: Commit** after owner approval.
+- [x] **Step 6: Commit** after owner approval.
 
 **C1 notes (done 2026-11-19):** `sqlalchemy[asyncio]` (greenlet) is required for the async engine. `alembic check` compares neither collations, CHECK/FK names nor NUMERIC precision, so `test_migrations.py` compares those between `schema.py` and the live database by hand. The engine sets `hide_parameters=True` (tested). The local database uses `Portuguese_Brazil.1252`, so the collation tests run against a real non-C locale. Mutation scripts now restore files with LF endings (the old ones left CRLF on Windows).
 
@@ -91,7 +91,7 @@
   - `PgRoutingRuleRepository(engine: AsyncEngine)`, satisfying `RoutingRuleRepository`. `set` is an upsert (`INSERT … ON CONFLICT (tenant_id) DO UPDATE`).
   - `tests.contracts`: the fixture `backend -> str`, parametrized `["memory", "postgres"]`; postgres is skipped or failed per C1's rule. Plus `tenant_repo(backend)`, `routing_repo(backend)`, and later `key_repo` and `audit_repo` factories.
 
-- [ ] **Step 1: Convert the tenant tests and write the routing tests.**
+- [x] **Step 1: Convert the tenant tests and write the routing tests.**
   - Existing tenant tests take `tenant_repo` instead of building `InMemoryTenantRepository()`.
   - New routing tests:
     - `get` on an empty store is `None`.
@@ -100,10 +100,10 @@
     - `delete` is idempotent.
     - Rules are per tenant.
     - Postgres only: `set` for a tenant that does not exist raises (FK), and a duplicate tenant id raises `ValueError`.
-- [ ] **Step 2: Run them; the postgres cases fail.**
-- [ ] **Step 3: Implement.** Map a primary-key violation to `ValueError`, raised outside the `except` (no `__context__`, so the SQL parameters don't travel with it).
-- [ ] **Step 4: Run tests, then the mutation script `task_c2.py`.** Mutations: an upsert that keeps the old rule, `delete` deleting every tenant, `get` ignoring the tenant id, and the duplicate mapped to the wrong error.
-- [ ] **Step 5: Commit** after owner approval.
+- [x] **Step 2: Run them; the postgres cases fail.**
+- [x] **Step 3: Implement.** Map a primary-key violation to `ValueError`, raised outside the `except` (no `__context__`, so the SQL parameters don't travel with it).
+- [x] **Step 4: Run tests, then the mutation script `task_c2.py`.** Mutations: an upsert that keeps the old rule, `delete` deleting every tenant, `get` ignoring the tenant id, and the duplicate mapped to the wrong error.
+- [x] **Step 5: Commit** after owner approval.
 
 ### Task C3: API key repository on PostgreSQL, with atomic revoke
 
@@ -112,24 +112,24 @@
 **Interfaces:**
 - Produces: `PgKeyRepository(engine: AsyncEngine)`, satisfying `KeyRepository`.
 
-- [ ] **Step 1: Convert every key test in `tests/auth/test_repository.py` to the `key_repo` fixture, and add:**
+- [x] **Step 1: Convert every key test in `tests/auth/test_repository.py` to the `key_repo` fixture, and add:**
   - `test_duplicate_id_is_value_error_and_duplicate_prefix_is_retryable`: tells the two errors apart by constraint name (`pk_api_keys` versus `uq_api_keys_prefix`).
   - `test_list_for_tenant_orders_by_created_at_then_id`: two keys with equal `created_at`.
   - `test_non_utc_timestamps_round_trip_as_the_same_instant`.
   - In `test_revoke_concurrency.py` (Postgres only): two active admin keys, `revoke` both concurrently with `asyncio.gather`, repeated 20 times on fresh data. Every round ends with exactly one `REVOKED`, one `LAST_ADMIN` and one active admin key.
-- [ ] **Step 2: Run them; the postgres cases fail.**
-- [ ] **Step 3: Implement `revoke` in one transaction.**
+- [x] **Step 2: Run them; the postgres cases fail.**
+- [x] **Step 3: Implement `revoke` in one transaction.**
   - Lock the target row, then the tenant's active admin keys with `SELECT … FOR UPDATE ORDER BY id`. The fixed lock order prevents deadlocks.
   - Re-check `revoked_at IS NULL` after taking the locks, then write.
   - Return the outcomes exactly as `InMemoryKeyRepository` does.
-- [ ] **Step 4: Run tests, then the mutation script `task_c3.py`.** Mutations:
+- [x] **Step 4: Run tests, then the mutation script `task_c3.py`.** Mutations:
   - drop `FOR UPDATE` (the concurrency test must catch this);
   - count the target key as an "other" admin;
   - drop the tenant filter in `revoke`;
   - swap the two duplicate errors;
   - `list_for_tenant` without the `id` tie-break.
-- [ ] **Step 5: Independent review** (adversarial: races, tenant isolation, error leaks). Fix each finding with a test.
-- [ ] **Step 6: Commit** after owner approval.
+- [x] **Step 5: Independent review** (adversarial: races, tenant isolation, error leaks). Fix each finding with a test.
+- [x] **Step 6: Commit** after owner approval.
 
 ### Task C4: Audit repository on PostgreSQL
 
@@ -140,15 +140,15 @@
   - `list_page` uses `WHERE tenant_id = … AND created_at >= start AND created_at < end AND (created_at, id) > (after.created_at, after.record_id)`, then `ORDER BY created_at, id LIMIT n`.
   - `usage_by_model` is one `GROUP BY model ORDER BY model` over `status = 'ok'`.
 
-- [ ] **Step 1: Convert all audit repository tests to the `audit_repo` fixture, and add:**
+- [x] **Step 1: Convert all audit repository tests to the `audit_repo` fixture, and add:**
   - `test_order_matches_python_on_mixed_case_models_and_ids`: models `"Zeta"`, `"alpha"` and `"_x"`, with ids of mixed case. Pages and `usage_by_model` must equal Python's `sorted`.
   - `test_cost_round_trips_exactly`: `Decimal("0.000001")`, `Decimal("123456789.123456")`, and a sum of 1,000 micro-dollar rows.
   - `test_non_utc_timestamps_round_trip_as_the_same_instant`.
   - `test_usage_of_an_empty_window_is_empty`.
-- [ ] **Step 2: Run them; the postgres cases fail.**
-- [ ] **Step 3: Implement.** The sums come back as `int` and `Decimal`, never `float`. A `SUM` over `NUMERIC` is already `Decimal`, so assert the type.
-- [ ] **Step 4: Run tests, then the mutation script `task_c4.py`.** Mutations: `>=` in place of `>` on the cursor, `<=` on `end`, no tenant filter, counting `error` rows, ordering by `id` only, and casting the cost to float.
-- [ ] **Step 5: Commit** after owner approval.
+- [x] **Step 2: Run them; the postgres cases fail.**
+- [x] **Step 3: Implement.** The sums come back as `int` and `Decimal`, never `float`. A `SUM` over `NUMERIC` is already `Decimal`, so assert the type.
+- [x] **Step 4: Run tests, then the mutation script `task_c4.py`.** Mutations: `>=` in place of `>` on the cursor, `<=` on `end`, no tenant filter, counting `error` rows, ordering by `id` only, and casting the cost to float.
+- [x] **Step 5: Commit** after owner approval.
 
 ### Task C5: Wire PostgreSQL into the app; bound the routing lookup; storage errors
 
@@ -166,27 +166,27 @@
     - Otherwise, a URL builds an engine that the app owns and disposes in the lifespan `finally`.
   - `chat.ROUTING_LOOKUP_TIMEOUT_S = 5.0`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/api/test_postgres_app.py` (Postgres only, through `TestClient`):
+- [x] **Step 1: Write the failing tests** in `tests/api/test_postgres_app.py` (Postgres only, through `TestClient`):
   - `test_the_quickstart_flow_on_postgres`: tenant, keys, chat, `/v1/audit` pages, `/v1/usage`, revoke, then the revoked key gets 401.
   - `test_data_survives_a_new_app_on_the_same_database`.
   - `test_the_owned_engine_is_disposed_on_shutdown`.
   - `test_unreachable_database_is_503_without_the_password`: URL `postgresql+asyncpg://u:PASSWORD-MARKER@127.0.0.1:1/x_test`. Admin and auth routes give 503 `storage_unavailable`; chat with a stubbed key store gives the documented code. `PASSWORD-MARKER` must not be in any body or in `caplog`.
   - `test_a_slow_routing_lookup_is_503_and_audited`: in memory, with a routing repo that sleeps past a monkeypatched `ROUTING_LOOKUP_TIMEOUT_S`. Expect 503 `routing_unavailable` and exactly one error row.
   - In `tests/test_wiring.py`: without a URL, the in-memory repositories are used.
-- [ ] **Step 2: Run them and confirm they fail.**
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run them and confirm they fail.**
+- [x] **Step 3: Implement.**
   - The routing lookup runs inside `anyio.fail_after(ROUTING_LOOKUP_TIMEOUT_S)`.
   - Register an error handler for `sqlalchemy.exc.SQLAlchemyError` and `OSError` raised by storage. It returns `503 storage_unavailable` and logs only the exception type name.
   - Update the README bound: the export window is now provider timeout + routing lookup bound + audit write timeout.
-- [ ] **Step 4: Run tests, then the mutation script `task_c5.py`.** Mutations:
+- [x] **Step 4: Run tests, then the mutation script `task_c5.py`.** Mutations:
   - the URL is ignored;
   - the engine is not disposed;
   - an injected engine is disposed;
   - the lookup has no deadline;
   - the handler logs `str(exc)`;
   - the handler returns 500.
-- [ ] **Step 5: Independent review.** Fix each finding with a test.
-- [ ] **Step 6: Commit** after owner approval.
+- [x] **Step 5: Independent review.** Fix each finding with a test.
+- [x] **Step 6: Commit** after owner approval.
 
 ### Task C6: An audit write survives native cancellation
 
@@ -200,32 +200,68 @@ The 1b-B follow-up. Today, a native `task.cancel()` that lands during the shield
   - On timeout it cancels that task and returns `False`, so no row lands after the caller was told it wasn't recorded.
   - The lifespan `finally` awaits the pending writes for at most `AUDIT_WRITE_TIMEOUT_S` and logs any that are still unfinished.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_a_native_cancel_during_the_write_still_stores_the_row`: a slow audit repository, the route called in a task, `task.cancel()` while the write is blocked, release the write, and exactly one row is stored.
   - `test_a_timed_out_write_never_lands_later`.
   - `test_shutdown_waits_for_a_pending_write`.
   - `test_a_finished_write_leaves_no_pending_task`.
-- [ ] **Step 2: Run them; the first one fails on today's code.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run tests (with the B2 timeout tests still green), then the mutation script `task_c6.py`.** Mutations:
+- [x] **Step 2: Run them; the first one fails on today's code.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run tests (with the B2 timeout tests still green), then the mutation script `task_c6.py`.** Mutations:
   - no `shield`;
   - no cancel on timeout;
   - the task is not kept in `pending_writes`;
   - no drain;
   - the drain has no deadline.
-- [ ] **Step 5: Independent review.** Fix each finding with a test.
-- [ ] **Step 6: Commit** after owner approval.
+- [x] **Step 5: Independent review.** Fix each finding with a test.
+- [x] **Step 6: Commit** after owner approval.
 
 ### Task C7: Docs
 
 **Files:** `README.md`, `docs/plan.md`, `docs/mutation/README.md`, this plan.
 
-- [ ] **Step 1: Update the README.**
+- [x] **Step 1: Update the README.**
   - Status, Features and Architecture now include PostgreSQL.
   - The quickstart covers both modes: in memory, or PostgreSQL with `alembic upgrade head`, then `LLMGW_DATABASE_URL`.
   - Add a design-decision paragraph on the atomic last-admin revoke and the missing foreign key on `api_keys`.
   - Roadmap: Phase 1b done.
   - Update the test and mutant counts.
-- [ ] **Step 2: Mark tasks** 1.8 done in `docs/plan.md`. Add the C mutation scripts to the mutation table, and record the review decisions here.
-- [ ] **Step 3: Run the full suite, ruff, mypy and every mutation script.**
-- [ ] **Step 4: Commit** after owner approval.
+- [x] **Step 2: Mark tasks** 1.8 done in `docs/plan.md`. Add the C mutation scripts to the mutation table, and record the review decisions here.
+- [x] **Step 3: Run the full suite, ruff, mypy and every mutation script.**
+- [x] **Step 4: Commit** after owner approval.
+
+## Outcome and review decisions (2026-11-26)
+
+Done: C1-C7, 511 tests, 477 mutants (476 caught; the survivor is the documented equivalent
+`N02` of `task7.py`). Both follow-ups left by the Phase 1b-B plan are closed: native
+cancellation of the audit write (C6) and the routing lookup in the export-window bound (C5).
+
+Decisions taken in the independent reviews, beyond what the tasks above say:
+
+- **C3**: the target key and the tenant's active admin keys are locked by *one* ordered
+  `SELECT ... FOR UPDATE` (by id). Locking the target first, then the admins, deadlocked
+  two concurrent revokes; a deterministic test reproduces it on the old order. A NUL byte
+  in an id, tenant or prefix is a plain "not found" instead of a driver error, and
+  `ApiKey` and `revoke` refuse naive datetimes.
+- **C4**: chat refuses a `model` containing NUL (422), and `AuditRecord` refuses NUL in
+  every text field: PostgreSQL text can't hold it, so the audit write would fail closed.
+  `test_pg_plans.py` turns index scans and sorted aggregation off, because two mutants
+  (no `id` tie-break, no `ORDER BY model`) survived only thanks to the query plan.
+- **C5**: storage errors log `describe_error` (type name and SQLSTATE), never the driver
+  text or a traceback, also for a failed audit write. A tenant name with NUL is 422
+  before the admin key is written. The routing deadline is checked with `cancel_called`,
+  so a store that swallows the cancellation or turns it into an error still yields
+  `routing_unavailable`, and an outer cancellation still wins (`checkpoint_if_cancelled`).
+  Left open: a pooled connection cancelled mid-query may make SQLAlchemy's own pool
+  logger print a traceback ("Exception during reset"); not reproduced, needs a live test.
+- **C6**: the deadline lives inside the write task (`asyncio.timeout`), not in the
+  caller's wait: the task's own outcome decides "written" (no row reported as lost that
+  was stored), and a write nobody waits for any more is still bounded. The drain loops
+  until a total bound of `AUDIT_WRITE_TIMEOUT_S + DRAIN_UNWIND_S`, so writes that start
+  while it waits are included; only a write that ignored its own deadline is abandoned,
+  and it is logged once as "may or may not be stored, check its id". Not fixable here: a
+  cancel that lands while `COMMIT` is in flight may still leave the row stored.
+- **C7**: thirteen mutants of seven earlier scripts no longer matched the code (C5 and C6 rewrote
+  their lines) and were retargeted with the same intent: `task1` T1-04, T1-10; `task2`
+  T2-04, T2-04b, T2-20; `task4` A15, A20; `task7` C14, N03, N06; `task_b2` T11; `task_b3`
+  W18; `task_c5` E03. Every script was then re-run on the final code.

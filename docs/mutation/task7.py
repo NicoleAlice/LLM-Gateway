@@ -28,7 +28,7 @@ MUTANTS = [
     ("C11 audit keeps requested model", CHAT, "        outcome.model = exc.model\n", "        pass\n"),
     ("C12 missing provider is KeyError", CHAT, "    provider = state.providers.get(provider_name)\n", "    provider = state.providers[provider_name]\n"),
     ("C13 clock read again for audit", CHAT, "            created_at=now,\n", "            created_at=state.clock(),\n"),
-    ("C14 shield removed", CHAT, "anyio.move_on_after(AUDIT_WRITE_TIMEOUT_S, shield=True)", "anyio.move_on_after(AUDIT_WRITE_TIMEOUT_S, shield=False)"),
+    ("C14 shield removed", CHAT, "anyio.CancelScope(shield=True)", "anyio.CancelScope(shield=False)"),
     ("C15 latency not measured", CHAT, "latency_ms=int((perf_counter() - started) * 1000)", "latency_ms=0"),
     ("C16 cost rendered via float", CHAT, "cost_usd=str(amount),", "cost_usd=str(float(amount)),"),
     ("C17 usage not recorded", CHAT, "    outcome.usage, outcome.cost_usd = answer.usage, amount\n", "    outcome.cost_usd = amount\n"),
@@ -40,10 +40,10 @@ MUTANTS = [
     ("C23 cost uses wrong usage", CHAT, "    amount = cost(answer.usage, price)\n", "    amount = cost(Usage(input_tokens=1, output_tokens=1), price)\n"),
     ("N01 billed before the response is built", CHAT, "    result = ChatResult(", "    outcome.usage, outcome.cost_usd = answer.usage, amount\n    outcome.status, outcome.error_code = \"ok\", None\n    result = ChatResult("),
     ("N02 default error code None", CHAT, '    error_code: str | None = "internal_error"\n', "    error_code: str | None = None\n"),
-    ("N03 audit errors not caught", CHAT, "    except Exception:\n        logger.exception(\"audit write failed: %s\", _reconcile(record))\n        return False\n", "    except LookupError:\n        return False\n"),
+    ("N03 audit errors not caught", CHAT, "    except Exception:\n        return False  # logged by _write_done\n", "    except LookupError:\n        return False\n"),
     ("N04 no fail-closed on answered calls", CHAT, "        if not written and failure is None:\n", "        if False:\n"),
     ("N05 fail-closed masks original errors", CHAT, "        if not written and failure is None:\n", "        if not written:\n"),
-    ("N06 timeout not detected", CHAT, "    if scope.cancelled_caught:\n", "    if False:\n"),
+    ("N06 timeout not detected", CHAT, "    timeout = asyncio.timeout(AUDIT_WRITE_TIMEOUT_S)\n", "    timeout = asyncio.timeout(None)\n"),
     ("N07 provider response not revalidated", CHAT, "        answer = ChatResponse.model_validate(raw.model_dump())\n", "        answer = raw\n"),
     ('N08 provider log loses the type name', CHAT, '"provider %s failed for model %s: %s", provider_name, model, error.__name__', '"provider %s failed for model %s: %s", provider_name, model, error'),
     ('N09 provider failure not logged', CHAT, '    if error is not None:\n        logger.warning("provider %s failed', '    if error is not None:\n        (lambda *a: None)("provider %s failed'),
@@ -63,9 +63,12 @@ for mid, path, old, new in MUTANTS:
     assert old != new, f"{mid}: no-op"
     path.write_text(original.replace(old, new, 1), encoding="utf-8", newline="\n")
     try:
-        rc = subprocess.run(CMD, cwd=ROOT, capture_output=True, timeout=300).returncode
+        rc = subprocess.run(CMD, cwd=ROOT, capture_output=True, timeout=600).returncode
+        verdict = "killed" if rc else "SURVIVED"
+    except subprocess.TimeoutExpired:
+        verdict = "killed (timeout)"  # a hang is a failing suite, not a crash of this script
     finally:
         path.write_text(original, encoding="utf-8", newline="\n")
-    print(f"{mid}\t{'killed' if rc else 'SURVIVED'}")
+    print(f"{mid}\t{verdict}", flush=True)
 rc = subprocess.run(CMD, cwd=ROOT, capture_output=True).returncode
 print("baseline after restore:", "green" if rc == 0 else "RED")

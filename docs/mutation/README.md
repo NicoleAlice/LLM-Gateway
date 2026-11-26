@@ -17,9 +17,8 @@ misleading).
 
 From Phase 1b-C on, the suite includes PostgreSQL tests: set `LLMGW_TEST_DATABASE_URL` (shell or
 `./.env`) to a database whose name ends in `_test`, or those tests skip and their mutants
-survive. Files are restored with LF line endings (`newline="
-"`), so a run on Windows leaves
-no CRLF behind.
+survive. Files are restored byte for byte (or with LF line endings), so a run on Windows
+leaves no CRLF behind.
 
 Every script asserts that each mutation pattern exists and is not a no-op, so a stale
 pattern fails loudly instead of reporting a false "killed".
@@ -58,7 +57,9 @@ Every script runs pytest, mypy and ruff with its own interpreter (`sys.executabl
 `uv run`: in a OneDrive folder `uv run` sometimes fails to rebuild the package, and a
 failed environment would otherwise be counted as a killed mutant. Each script also ends
 with a baseline run on the restored code, which turns red if the environment broke. All
-scripts were re-run this way on 2026-11-18 for the table above.
+scripts were re-run this way on 2026-11-26, on the final Phase 1b-C code, for the table
+above. Thirteen mutants whose lines C5 and C6 had rewritten were first retargeted with the
+same intent (listed in the 1b-C plan's "Outcome and review decisions").
 
 The survivor, `N02` in `task7.py`, is an **equivalent mutant**: it changes the default
 `error_code` of a chat outcome, but every exception path sets a code and the success path

@@ -12,7 +12,7 @@ MUTANTS = [
     ("T1-01 min_length removed", SRC / "config.py", "Field(min_length=16)", "Field()", "pytest"),
     ("T1-02 default model changed", SRC / "config.py", '"fake-echo"', '"fake"', "pytest"),
     ("T1-03 env prefix removed", SRC / "config.py", 'env_prefix="LLMGW_"', 'env_prefix=""', "pytest"),
-    ("T1-04 anthropic key defaults to value", SRC / "config.py", "SecretStr | None = None", 'SecretStr | None = SecretStr("x")', "pytest"),
+    ("T1-04 anthropic key defaults to value", SRC / "config.py", "anthropic_api_key: SecretStr | None = None", 'anthropic_api_key: SecretStr | None = SecretStr("x")', "pytest"),
     ("T1-05 injected clock ignored", SRC / "main.py", "clock=clock if clock is not None else _utc_now", "clock=_utc_now", "pytest"),
     ("T1-06 injected settings ignored", SRC / "main.py", "    settings = settings if settings is not None else Settings()\n", "    settings = Settings()\n", "pytest"),
     ("T1-07 module-level app re-added", SRC / "main.py", "    return app\n", "    return app\n\n\napp = create_app()\n", "pytest"),
@@ -21,7 +21,7 @@ MUTANTS = [
     ("T1-13 whitespace not stripped", SRC / "config.py", "str_strip_whitespace=True", "str_strip_whitespace=False", "pytest"),
     ("T1-14 empty env treated as value", SRC / "config.py", "env_ignore_empty=True", "env_ignore_empty=False", "pytest"),
     ("T1-09 mypy pydantic plugin removed", ROOT / "pyproject.toml", 'plugins = ["pydantic.mypy"]', "", "mypy"),
-    ("T1-10 test S105/S106 ignore removed", ROOT / "pyproject.toml", '"tests/**" = ["S105", "S106"]', "", "ruff"),
+    ("T1-10 test S105/S106 ignore removed", ROOT / "pyproject.toml", '"tests/**" = ["S105", "S106", "S608"]', '"tests/**" = ["S608"]', "ruff"),
     ("T1-11 docs exclude removed", ROOT / "pyproject.toml", 'extend-exclude = ["docs"]', "", "format"),
 ]
 

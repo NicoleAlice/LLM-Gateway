@@ -3,10 +3,11 @@
 Gap analysis of the repo as of 2026-11-17 and the work left, split into small tasks.
 Each task is one PR: write the listed tests first, then the code until they pass.
 
-> **Update 2026-11-17:** tasks 1.1-1.7 and 1.10 are done (in memory, 201 tests). See the
-> implementation plan in `docs/superpowers/plans/` and the README roadmap. Next: 1.8
-> PostgreSQL and 1.9 Anthropic, plus `/v1/audit` pagination. The table below is the
-> original starting point.
+> **Update 2026-11-26:** every task here is done. 1.1-1.7 and 1.10 first (in memory,
+> 201 tests, 2026-11-17), then `/v1/audit` pagination, 1.9 Anthropic (through the official
+> SDK rather than raw `httpx`) and 1.8 PostgreSQL (SQLAlchemy Core + asyncpg, Alembic):
+> 511 tests. The step-by-step plans are in `docs/superpowers/plans/`; what comes next is in
+> the README roadmap. The table below is the original starting point.
 
 ## Where we were (starting point)
 

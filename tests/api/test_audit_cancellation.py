@@ -41,6 +41,12 @@ class BlockedAudit(InMemoryAuditRepository):
         await super().add(record)
 
 
+async def wait_entered(audit: BlockedAudit) -> None:
+    # Bounded: if the code under test never reaches the store, fail instead of hanging.
+    async with asyncio.timeout(5):
+        await audit.entered.wait()
+
+
 async def rows(state: AppState) -> list[AuditRecord]:
     return await state.audit.list_page("t1", NOW, NOW + timedelta(minutes=1), limit=10, after=None)
 
@@ -60,7 +66,7 @@ def blocked_state(settings: Settings) -> tuple[AppState, BlockedAudit]:
 async def test_a_native_cancel_during_the_write_still_stores_the_row(settings: Settings) -> None:
     state, audit = blocked_state(settings)
     request = asyncio.create_task(chat_route(BODY, state, CALLER))
-    await audit.entered.wait()
+    await wait_entered(audit)
     request.cancel()  # native, as uvicorn does: not an anyio cancel scope
     with pytest.raises(asyncio.CancelledError):
         await request
@@ -105,7 +111,7 @@ async def test_a_failed_detached_write_is_logged_with_its_reconciliation_line(
     audit = FailingAfterRelease()
     state.audit = audit
     request = asyncio.create_task(chat_route(BODY, state, CALLER))
-    await audit.entered.wait()
+    await wait_entered(audit)
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request
@@ -125,7 +131,7 @@ async def test_shutdown_waits_for_a_pending_write(settings: Settings) -> None:
     async with asyncio.timeout(5):
         async with app.router.lifespan_context(app):
             request = asyncio.create_task(chat_route(BODY, state, CALLER))
-            await audit.entered.wait()
+            await wait_entered(audit)
             request.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await request
@@ -144,7 +150,7 @@ async def test_a_detached_write_still_ends_at_its_own_deadline(
     monkeypatch.setattr(chat, "AUDIT_WRITE_TIMEOUT_S", 0.05)
     state, audit = blocked_state(settings)  # never released
     request = asyncio.create_task(chat_route(BODY, state, CALLER))
-    await audit.entered.wait()
+    await wait_entered(audit)
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request
@@ -170,7 +176,7 @@ async def test_shutdown_lets_a_stuck_write_end_at_its_deadline(
     async with asyncio.timeout(5):  # the drain is bounded: this must not hang
         async with app.router.lifespan_context(app):
             request = asyncio.create_task(chat_route(BODY, state, CALLER))
-            await audit.entered.wait()
+            await wait_entered(audit)
             request.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await request
@@ -178,6 +184,39 @@ async def test_shutdown_lets_a_stuck_write_end_at_its_deadline(
     [line] = [m for m in messages if m.startswith("audit write timed out")]
     assert "tenant=t1" in line and "status=ok" in line
     assert not any("unfinished at shutdown" in m for m in messages)  # ended by itself
+    assert state.pending_writes == set()
+
+
+async def test_shutdown_gives_a_timed_out_write_time_to_unwind(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A driver needs a moment to clean up after its deadline's cancel. The drain waits a
+    # write's deadline plus DRAIN_UNWIND_S, so a write that times out right at shutdown
+    # still ends by itself (logged as timed out) instead of being abandoned.
+    class SlowUnwind(BlockedAudit):
+        async def add(self, record: AuditRecord) -> None:
+            self.entered.set()
+            try:
+                await self.release.wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.3)  # cleanup, well inside DRAIN_UNWIND_S
+                raise
+
+    caplog.set_level(logging.ERROR)
+    monkeypatch.setattr(chat, "AUDIT_WRITE_TIMEOUT_S", 0.1)
+    app = create_app(settings, clock=lambda: NOW)
+    state: AppState = app.state.gateway
+    audit = SlowUnwind()  # never released
+    state.audit = audit
+    async with asyncio.timeout(5):
+        async with app.router.lifespan_context(app):
+            request = asyncio.create_task(chat_route(BODY, state, CALLER))
+            await wait_entered(audit)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("audit write")]
+    assert len(logged) == 1 and logged[0].startswith("audit write timed out")  # not abandoned
     assert state.pending_writes == set()
 
 
@@ -221,7 +260,7 @@ async def test_a_write_cancelled_by_someone_else_is_logged(
     # E.g. the event loop's teardown cancelling what is left after the lifespan.
     state, audit = blocked_state(settings)
     request = asyncio.create_task(chat_route(BODY, state, CALLER))
-    await audit.entered.wait()
+    await wait_entered(audit)
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request
@@ -243,7 +282,7 @@ async def test_an_anyio_cancel_stores_the_row_before_the_request_ends(
     asyncio.get_running_loop().call_later(0.05, audit.release.set)
     async with anyio.create_task_group() as tg:
         tg.start_soon(chat_route, BODY, state, CALLER)
-        await audit.entered.wait()
+        await wait_entered(audit)
         tg.cancel_scope.cancel()
     assert [r.status for r in await rows(state)] == ["ok"]
 
@@ -270,7 +309,7 @@ async def test_shutdown_is_bounded_even_if_a_write_ignores_its_cancel(
         async with asyncio.timeout(5):  # both waits of the drain are bounded
             async with app.router.lifespan_context(app):
                 request = asyncio.create_task(chat_route(BODY, state, CALLER))
-                await audit.entered.wait()
+                await wait_entered(audit)
                 request.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await request
@@ -311,7 +350,7 @@ async def test_shutdown_cancels_a_write_that_outlived_its_deadline_and_logs_it_o
     async with asyncio.timeout(5):
         async with app.router.lifespan_context(app):
             request = asyncio.create_task(chat_route(BODY, state, CALLER))
-            await audit.entered.wait()
+            await wait_entered(audit)
             request.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await request
