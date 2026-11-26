@@ -30,6 +30,12 @@ class AuditRecord:
         # would break every read of its tenant's audit trail.
         if self.created_at.tzinfo is None:
             raise ValueError("created_at must be timezone-aware")
+        # PostgreSQL text can't hold NUL: such a row could never be stored.
+        for name in ("id", "tenant_id", "key_id", "key_prefix", "provider", "model"):
+            if "\x00" in getattr(self, name):
+                raise ValueError(f"AuditRecord.{name} must not contain NUL")
+        if self.error_code is not None and "\x00" in self.error_code:
+            raise ValueError("AuditRecord.error_code must not contain NUL")
 
 
 @dataclass(frozen=True, order=True)

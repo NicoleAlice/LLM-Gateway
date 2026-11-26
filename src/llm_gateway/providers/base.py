@@ -17,6 +17,17 @@ def _not_blank(text: str) -> str:
 
 Content = Annotated[str, Field(max_length=32_000), AfterValidator(_not_blank)]
 
+
+def _no_nul(name: str) -> str:
+    # The model name is written to the audit trail, and PostgreSQL text can't hold NUL:
+    # such a request is refused here instead of failing closed at the audit write.
+    if "\x00" in name:
+        raise ValueError("model must not contain NUL")
+    return name
+
+
+ModelName = Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_no_nul)]
+
 # Requests are immutable and reject unknown fields: a client sending `stream: true`
 # gets a 422 instead of a silent non-streaming answer.
 _REQUEST_CONFIG = ConfigDict(extra="forbid", frozen=True)
@@ -32,7 +43,7 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     model_config = _REQUEST_CONFIG
 
-    model: str | None = Field(None, min_length=1, max_length=100)
+    model: ModelName | None = None
     messages: list[ChatMessage] = Field(max_length=100)
     max_tokens: int = Field(1024, ge=1, le=8192, strict=True)
 

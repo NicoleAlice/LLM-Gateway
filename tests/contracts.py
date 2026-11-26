@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import pytest
 from sqlalchemy import text
 
+from llm_gateway.audit.pg import PgAuditRepository
+from llm_gateway.audit.records import AuditRepository, InMemoryAuditRepository
 from llm_gateway.auth.pg import PgKeyRepository, PgTenantRepository
 from llm_gateway.auth.repository import (
     InMemoryKeyRepository,
@@ -29,6 +31,7 @@ class Repos:
     tenants: TenantRepository
     routing: RoutingRuleRepository
     keys: KeyRepository
+    audit: AuditRepository
 
 
 @pytest.fixture(params=["memory", "postgres"])
@@ -39,6 +42,7 @@ async def repos(request: pytest.FixtureRequest) -> AsyncIterator[Repos]:
             InMemoryTenantRepository(),
             InMemoryRoutingRuleRepository(),
             InMemoryKeyRepository(),
+            InMemoryAuditRepository(),
         )
         return
     url: str = request.getfixturevalue("pg_url")  # skips without a test database
@@ -51,6 +55,7 @@ async def repos(request: pytest.FixtureRequest) -> AsyncIterator[Repos]:
             PgTenantRepository(engine),
             PgRoutingRuleRepository(engine),
             PgKeyRepository(engine),
+            PgAuditRepository(engine),
         )
     finally:
         await engine.dispose()

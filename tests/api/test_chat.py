@@ -177,6 +177,16 @@ def test_blank_content_is_422_through_api(client: TestClient) -> None:
     assert audit_rows(client, tenant) == []  # 422 writes no audit row
 
 
+def test_nul_in_the_model_is_422_and_writes_no_audit_row(client: TestClient) -> None:
+    # PostgreSQL text can't hold NUL: an audit row naming this model could never be
+    # stored, and chat would fail closed with a 500 on every such request.
+    tenant, _, dev = dev_client(client)
+    r = client.post("/v1/chat", headers=auth(dev), json={**HI, "model": "fake\x00echo"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
+    assert "\x00" not in r.text and "\\u0000" not in r.text
+    assert audit_rows(client, tenant) == []
+
+
 @pytest.mark.parametrize(
     "provider", [FakeProvider(fail=True), RaisingProvider(RuntimeError("boom"))]
 )
